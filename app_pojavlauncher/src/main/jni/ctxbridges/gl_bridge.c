@@ -111,6 +111,9 @@ static atomic_uint capture_diag_sync_fallback = 0;
 static atomic_ullong capture_diag_swap_count = 0;
 static atomic_ullong capture_diag_swap_interval_ns = 0;
 static atomic_ullong capture_diag_swap_duration_ns = 0;
+static atomic_uint capture_diag_capture_calls = 0;
+static atomic_uint capture_diag_capture_due = 0;
+static atomic_uint capture_diag_surface_query_failures = 0;
 static int64_t capture_diag_last_swap_ns = 0;
 
 void gl_get_frame_capture_stats(int* stats) {
@@ -122,6 +125,9 @@ void gl_get_frame_capture_stats(int* stats) {
     stats[4] = (int) atomic_load(&capture_diag_pbo_lock_drops);
     stats[5] = (int) atomic_load(&capture_diag_sync_fallback);
     stats[9] = (int) atomic_load(&capture_diag_pbo_deferred);
+    stats[10] = (int) atomic_load(&capture_diag_capture_calls);
+    stats[11] = (int) atomic_load(&capture_diag_capture_due);
+    stats[12] = (int) atomic_load(&capture_diag_surface_query_failures);
     unsigned long long swaps = atomic_load(&capture_diag_swap_count);
     unsigned long long interval_total = atomic_load(&capture_diag_swap_interval_ns);
     unsigned long long duration_total = atomic_load(&capture_diag_swap_duration_ns);
@@ -143,6 +149,9 @@ void gl_set_frame_capture_enabled(bool enabled) {
         atomic_store(&capture_diag_swap_count, 0);
         atomic_store(&capture_diag_swap_interval_ns, 0);
         atomic_store(&capture_diag_swap_duration_ns, 0);
+        atomic_store(&capture_diag_capture_calls, 0);
+        atomic_store(&capture_diag_capture_due, 0);
+        atomic_store(&capture_diag_surface_query_failures, 0);
         capture_diag_last_swap_ns = 0;
     }
     atomic_store(&capture_enabled, enabled);
@@ -406,6 +415,7 @@ static bool capture_pbo_frame(int width, int height, bool submit_new_frame) {
 static void gl_capture_current_frame(void) {
     if (!atomic_load(&capture_enabled) || currentBundle == NULL
             || currentBundle->surface == EGL_NO_SURFACE) return;
+    atomic_fetch_add(&capture_diag_capture_calls, 1U);
 
     /* Keep GPU readbacks at the configured cadence, but poll pending PBO
      * fences on every swap so completed frames are not left waiting for the
@@ -415,7 +425,10 @@ static void gl_capture_current_frame(void) {
     int64_t now_ns = (int64_t) capture_now.tv_sec * 1000000000LL
             + (int64_t) capture_now.tv_nsec;
     bool capture_due = capture_next_time_ns == 0 || now_ns >= capture_next_time_ns;
-    if (capture_due) capture_next_time_ns = now_ns + GL_CAPTURE_INTERVAL_NS;
+    if (capture_due) {
+        capture_next_time_ns = now_ns + GL_CAPTURE_INTERVAL_NS;
+        atomic_fetch_add(&capture_diag_capture_due, 1U);
+    }
     if (capture_glReadPixels == NULL && eglGetProcAddress_p != NULL) {
         capture_glReadPixels = (capture_glReadPixels_t) eglGetProcAddress_p("glReadPixels");
     }
@@ -425,7 +438,10 @@ static void gl_capture_current_frame(void) {
     if (!eglQuerySurface_p(g_EglDisplay, currentBundle->surface, EGL_WIDTH, &width)
             || !eglQuerySurface_p(g_EglDisplay, currentBundle->surface, EGL_HEIGHT, &height)
             || width < 2 || height < 2
-            || (size_t) width > SIZE_MAX / (size_t) height / 4) return;
+            || (size_t) width > SIZE_MAX / (size_t) height / 4) {
+        atomic_fetch_add(&capture_diag_surface_query_failures, 1U);
+        return;
+    }
 
     /* Prefer asynchronous PBO readback on ES 3+/desktop GL 3+. Completed
      * transfers are collected every swap; new transfers remain rate-limited. */
