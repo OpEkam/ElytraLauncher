@@ -115,6 +115,13 @@ static atomic_uint capture_diag_capture_calls = 0;
 static atomic_uint capture_diag_capture_due = 0;
 static atomic_uint capture_diag_surface_query_failures = 0;
 static atomic_uint capture_diag_missed_ticks = 0;
+/* Swap-interval distribution in microseconds: <=16.7, 16.7-33.3, 33.3-50, 50-100, >100. */
+static atomic_uint capture_diag_swap_le_16ms = 0;
+static atomic_uint capture_diag_swap_16_33ms = 0;
+static atomic_uint capture_diag_swap_33_50ms = 0;
+static atomic_uint capture_diag_swap_50_100ms = 0;
+static atomic_uint capture_diag_swap_gt_100ms = 0;
+static atomic_uint capture_diag_swap_max_us = 0;
 static int64_t capture_diag_last_swap_ns = 0;
 
 void gl_get_frame_capture_stats(int* stats) {
@@ -130,6 +137,12 @@ void gl_get_frame_capture_stats(int* stats) {
     stats[11] = (int) atomic_load(&capture_diag_capture_due);
     stats[12] = (int) atomic_load(&capture_diag_surface_query_failures);
     stats[13] = (int) atomic_load(&capture_diag_missed_ticks);
+    stats[14] = (int) atomic_load(&capture_diag_swap_le_16ms);
+    stats[15] = (int) atomic_load(&capture_diag_swap_16_33ms);
+    stats[16] = (int) atomic_load(&capture_diag_swap_33_50ms);
+    stats[17] = (int) atomic_load(&capture_diag_swap_50_100ms);
+    stats[18] = (int) atomic_load(&capture_diag_swap_gt_100ms);
+    stats[19] = (int) atomic_load(&capture_diag_swap_max_us);
     unsigned long long swaps = atomic_load(&capture_diag_swap_count);
     unsigned long long interval_total = atomic_load(&capture_diag_swap_interval_ns);
     unsigned long long duration_total = atomic_load(&capture_diag_swap_duration_ns);
@@ -155,6 +168,12 @@ void gl_set_frame_capture_enabled(bool enabled) {
         atomic_store(&capture_diag_capture_due, 0);
         atomic_store(&capture_diag_surface_query_failures, 0);
         atomic_store(&capture_diag_missed_ticks, 0);
+        atomic_store(&capture_diag_swap_le_16ms, 0);
+        atomic_store(&capture_diag_swap_16_33ms, 0);
+        atomic_store(&capture_diag_swap_33_50ms, 0);
+        atomic_store(&capture_diag_swap_50_100ms, 0);
+        atomic_store(&capture_diag_swap_gt_100ms, 0);
+        atomic_store(&capture_diag_swap_max_us, 0);
         capture_diag_last_swap_ns = 0;
     }
     atomic_store(&capture_enabled, enabled);
@@ -679,8 +698,18 @@ void gl_swap_buffers() {
             swap_start_ns = (int64_t) swap_start.tv_sec * 1000000000LL
                     + (int64_t) swap_start.tv_nsec;
             if (capture_diag_last_swap_ns != 0 && swap_start_ns > capture_diag_last_swap_ns) {
-                atomic_fetch_add(&capture_diag_swap_interval_ns,
-                        (unsigned long long) (swap_start_ns - capture_diag_last_swap_ns));
+                unsigned long long interval_ns = (unsigned long long) (swap_start_ns - capture_diag_last_swap_ns);
+                unsigned int interval_us = (unsigned int) (interval_ns / 1000ULL);
+                atomic_fetch_add(&capture_diag_swap_interval_ns, interval_ns);
+                if (interval_us <= 16667U) atomic_fetch_add(&capture_diag_swap_le_16ms, 1U);
+                else if (interval_us <= 33333U) atomic_fetch_add(&capture_diag_swap_16_33ms, 1U);
+                else if (interval_us <= 50000U) atomic_fetch_add(&capture_diag_swap_33_50ms, 1U);
+                else if (interval_us <= 100000U) atomic_fetch_add(&capture_diag_swap_50_100ms, 1U);
+                else atomic_fetch_add(&capture_diag_swap_gt_100ms, 1U);
+                unsigned int previous_max = atomic_load(&capture_diag_swap_max_us);
+                while (interval_us > previous_max
+                        && !atomic_compare_exchange_weak(&capture_diag_swap_max_us,
+                                &previous_max, interval_us)) { }
             }
             capture_diag_last_swap_ns = swap_start_ns;
         }
