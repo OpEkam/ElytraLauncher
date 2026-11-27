@@ -114,6 +114,7 @@ static atomic_ullong capture_diag_swap_duration_ns = 0;
 static atomic_uint capture_diag_capture_calls = 0;
 static atomic_uint capture_diag_capture_due = 0;
 static atomic_uint capture_diag_surface_query_failures = 0;
+static atomic_uint capture_diag_missed_ticks = 0;
 static int64_t capture_diag_last_swap_ns = 0;
 
 void gl_get_frame_capture_stats(int* stats) {
@@ -128,6 +129,7 @@ void gl_get_frame_capture_stats(int* stats) {
     stats[10] = (int) atomic_load(&capture_diag_capture_calls);
     stats[11] = (int) atomic_load(&capture_diag_capture_due);
     stats[12] = (int) atomic_load(&capture_diag_surface_query_failures);
+    stats[13] = (int) atomic_load(&capture_diag_missed_ticks);
     unsigned long long swaps = atomic_load(&capture_diag_swap_count);
     unsigned long long interval_total = atomic_load(&capture_diag_swap_interval_ns);
     unsigned long long duration_total = atomic_load(&capture_diag_swap_duration_ns);
@@ -152,6 +154,7 @@ void gl_set_frame_capture_enabled(bool enabled) {
         atomic_store(&capture_diag_capture_calls, 0);
         atomic_store(&capture_diag_capture_due, 0);
         atomic_store(&capture_diag_surface_query_failures, 0);
+        atomic_store(&capture_diag_missed_ticks, 0);
         capture_diag_last_swap_ns = 0;
     }
     atomic_store(&capture_enabled, enabled);
@@ -426,7 +429,17 @@ static void gl_capture_current_frame(void) {
             + (int64_t) capture_now.tv_nsec;
     bool capture_due = capture_next_time_ns == 0 || now_ns >= capture_next_time_ns;
     if (capture_due) {
-        capture_next_time_ns = now_ns + GL_CAPTURE_INTERVAL_NS;
+        if (capture_next_time_ns == 0) {
+            capture_next_time_ns = now_ns + GL_CAPTURE_INTERVAL_NS;
+        } else {
+            /* Keep a fixed 30 FPS phase instead of adding a full interval after
+             * every swap. Swap cadence is not an exact divisor of 30 FPS, so
+             * resetting from 'now' permanently drifts and undersamples. */
+            int64_t late_ns = now_ns - capture_next_time_ns;
+            int64_t missed = late_ns > 0 ? late_ns / GL_CAPTURE_INTERVAL_NS : 0;
+            if (missed > 0) atomic_fetch_add(&capture_diag_missed_ticks, (unsigned int) missed);
+            capture_next_time_ns += (missed + 1) * GL_CAPTURE_INTERVAL_NS;
+        }
         atomic_fetch_add(&capture_diag_capture_due, 1U);
     }
     if (capture_glReadPixels == NULL && eglGetProcAddress_p != NULL) {
