@@ -167,7 +167,7 @@ public final class GameplayFrameRecorder implements AutoCloseable {
 
     private void captureLoop() {
         ByteBuffer probe = ByteBuffer.allocateDirect(1);
-        int[] info = new int[18];
+        int[] info = new int[24];
         ByteBuffer rgba = null;
         ByteBuffer i420 = null;
         int frameWidth = 0, frameHeight = 0, rowStride = 0, lastSequence = -1;
@@ -319,7 +319,13 @@ public final class GameplayFrameRecorder implements AutoCloseable {
                             + ", captureCalls=" + info[14]
                             + ", captureDue=" + info[15]
                             + ", surfaceQueryFailures=" + info[16]
-                            + ", missedCaptureTicks=" + info[17]);
+                            + ", missedCaptureTicks=" + info[17]
+                            + ", swapIntervalsLe16ms=" + info[18]
+                            + ", swapIntervals16To33ms=" + info[19]
+                            + ", swapIntervals33To50ms=" + info[20]
+                            + ", swapIntervals50To100ms=" + info[21]
+                            + ", swapIntervalsGt100ms=" + info[22]
+                            + ", maxSwapIntervalUs=" + info[23]);
                     metricWindowStartNs = metricNowNs;
                     captureTotalNs = convertTotalNs = encodeTotalNs = 0L;
                     frameIntervalTotalNs = frameWaitTotalNs = 0L;
